@@ -197,6 +197,7 @@ The dashboard loads from the cache, so page views cost no BigQuery queries. If t
 | Redeploy the function | repeat the `gcloud run deploy wildfire-data-download ...` command |
 | Change heatmap or overlay look | edit `api/static/wildfire_dashboard.html`, then redeploy the API |
 | Retrain | rerun `sql/04_*.sql`; `predictions.sql` picks up the new models by name |
+| Export trained models into `models/` | `./scripts/export_models.sh`, then commit `models/` |
 
 Markers in `gs://$BUCKET/markers/` record what is already loaded. Delete one to force that item to reload.
 
