@@ -48,14 +48,16 @@ Every command assumes you run it from the repository root.
 ### 0. Set variables
 
 ```bash
-export PROJECT_ID=wildfire-507219              # your project
-export REGION=northamerica-northeast1
-export BUCKET=wildfire-fire-weather-raw        # bucket names are global; change it if taken
-export SA=wildfire-data-download
-export SA_EMAIL=$SA@$PROJECT_ID.iam.gserviceaccount.com
+export PROJECT_ID=wildfire-507219              # CHANGE: your Google Cloud project ID
+export REGION=northamerica-northeast1          # optional: any BigQuery/Cloud Run region
+export BUCKET=wildfire-fire-weather-raw        # CHANGE: bucket names are global, so pick a unique one
+export SA=wildfire-data-download               # leave as is: name of the service account created in step 1
+export SA_EMAIL=$SA@$PROJECT_ID.iam.gserviceaccount.com   # derived, do not edit
 
 gcloud config set project $PROJECT_ID
 ```
+
+`SA` is the name of a service account (a robot identity with limited permissions) that step 1 creates. The daily function and the scheduler run as it, so nobody's personal login is involved. It is only a label: you can keep the default or choose any name of 6-30 lowercase letters, digits and hyphens. You do not need to create anything yourself before step 1.
 
 The SQL files and defaults contain the original project ID and bucket name. If you use different ones, replace them everywhere first:
 
