@@ -34,7 +34,15 @@ STAGING_SCHEMA = [
     "PRES", "PRECIP", "SOG", "FFMC", "DMC", "DC", "BUI", "ISI", "FWI", "DSR", "OPTS", "CALCSTATUS",
 ]
 
-PREDICTIONS_SQL = Path(__file__).with_name("predictions.sql")
+# MODEL_SOURCE=pretrained (default): score with the exported models in ./models (no BigQuery ML
+# models needed). MODEL_SOURCE=bqml: use models you trained yourself with sql/04_*.sql.
+MODEL_SOURCE = os.environ.get("MODEL_SOURCE", "pretrained").strip().lower()
+FEATURES_DATASET = os.environ.get("FEATURES_DATASET", "wildfire_features")
+
+HERE = Path(__file__).parent
+PREDICTIONS_SQL = HERE / "predictions.sql"
+FEATURES_SQL = HERE / "predictions_features.sql"
+PRETRAINED_SQL = HERE / "predictions_pretrained.sql"
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
@@ -209,9 +217,45 @@ def load_daily_fwi(bq_client, bucket, day, timestamp):
 # ── predictions + API cache ───────────────────────────────────────────────────
 def run_predictions(bq_client):
     """Rebuild wildfire_features.predictions_latest from the newest FWI day."""
-    print("Running predictions...")
-    bq_client.query(PREDICTIONS_SQL.read_text()).result()
+    print(f"Running predictions (MODEL_SOURCE={MODEL_SOURCE})...")
+    if MODEL_SOURCE == "bqml":
+        bq_client.query(PREDICTIONS_SQL.read_text()).result()
+    elif MODEL_SOURCE == "pretrained":
+        run_pretrained_predictions(bq_client)
+    else:
+        raise ValueError(f"MODEL_SOURCE must be 'pretrained' or 'bqml', got {MODEL_SOURCE!r}")
     print("Predictions complete -- table updated")
+
+
+def run_pretrained_predictions(bq_client):
+    """Score the latest day in Python, load the scores, then build predictions_latest in SQL."""
+    import scoring  # imported here so MODEL_SOURCE=bqml does not need xgboost
+
+    rows = [dict(r) for r in bq_client.query(FEATURES_SQL.read_text()).result()]
+    print(f"Scoring {len(rows)} stations")
+    if not rows:
+        raise RuntimeError("No feature rows for the latest day -- nothing to score")
+    scores = scoring.score(rows)
+    records = [
+        {"wmo": wmo, **{f"prob_{h}": p for h, p in by_h.items()}}
+        for wmo, by_h in scores.items()
+    ]
+    table_id = f"{PROJECT_ID}.{FEATURES_DATASET}.predictions_scores"
+    job = bq_client.load_table_from_json(
+        records,
+        table_id,
+        job_config=bigquery.LoadJobConfig(
+            schema=[
+                bigquery.SchemaField("wmo", "INTEGER"),
+                bigquery.SchemaField("prob_1day", "FLOAT"),
+                bigquery.SchemaField("prob_3day", "FLOAT"),
+                bigquery.SchemaField("prob_7day", "FLOAT"),
+            ],
+            write_disposition="WRITE_TRUNCATE",
+        ),
+    )
+    job.result()
+    bq_client.query(PRETRAINED_SQL.read_text()).result()
 
 
 def refresh_api_cache():

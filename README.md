@@ -1,6 +1,6 @@
 # Canada Wildfire Risk Prediction
 
-End-to-end wildfire risk prediction for Canada on Google Cloud. Every day it pulls fire weather observations from the Canadian Wildland Fire Information System (CWFIS), scores every weather station with three BigQuery ML models, and serves the result on a public map.
+End-to-end wildfire risk prediction for Canada on Google Cloud. Every day it pulls fire weather observations from the Canadian Wildland Fire Information System (CWFIS), scores every weather station with three boosted-tree models (pre-trained models are included, or you can train your own in BigQuery ML), and serves the result on a public map.
 
 Each model answers one question per weather station: **will a large fire (>= 200 ha) start within 150 km of this station exactly 1, 3 or 7 days from now?**
 
@@ -10,7 +10,7 @@ CWFIS (stations, FWI observations, NFDB fires)
         v   Cloud Scheduler, daily 14:00 UTC
 Cloud Run function  wildfire-data-download
         |   download -> GCS -> BigQuery (incremental, marker files)
-        |   BigQuery ML: ML.PREDICT with 3 models -> wildfire_features.predictions_latest
+        |   score with 3 models (pre-trained in models/, or BigQuery ML) -> wildfire_features.predictions_latest
         |   GET /refresh-cache
         v
 Cloud Run service  wildfire-api   (Flask: dashboard + JSON API)
@@ -30,7 +30,9 @@ Leaflet dashboard: one map per model, risk overlay, clickable stations
 | `sql/03_ml_test.sql` | 2023-2024 holdout table |
 | `sql/04_*.sql` | Trains the three boosted-tree models (billed, run one at a time) |
 | `sql/05_evaluate_models.sql` | Test-set metrics and precision/recall by threshold |
-| `functions/download/` | Daily pipeline (Cloud Run function) and `predictions.sql` |
+| `functions/download/` | Daily pipeline (Cloud Run function), `scoring.py` and the prediction SQL |
+| `functions/download/models/` | The three pre-trained models (XGBoost JSON plus encoding files), so you can skip training |
+| `scripts/export_models.sh` | Exports models you trained in BigQuery ML into `functions/download/models/` |
 | `api/` | Dashboard + API (Cloud Run service), `static/wildfire_dashboard.html` |
 
 ## Prerequisites
@@ -91,7 +93,9 @@ bq mk --location=$REGION wildfire_features
 
 Check the final output of the script. At the last full build it showed about 2,839 stations, 448,523 fire points and about 12.96 million FWI rows. The agency check must list 12 or 13 agencies for every year from 2000. If it shows only `BC`, the wrong NFDB file was loaded (`NFDB_point_large_fires_txt.zip` is BC only; this repo uses `NFDB_point_txt.zip`).
 
-### 3. Build the feature table and labels
+### 3. Build the feature table and labels (only if you want to retrain)
+
+The repository ships pre-trained models, so **you can skip steps 3 and 4** and go straight to step 5. Run them only to train your own models.
 
 ```bash
 bq query --location=$REGION --use_legacy_sql=false < sql/01_ml_dataset.sql
@@ -107,7 +111,7 @@ Expected: about 7,105,769 rows and about 46,812 / 46,097 / 45,062 positives (rou
 
 `01_ml_dataset.sql` also writes older "within N days" label columns. The models do not use them.
 
-### 4. Train and evaluate the models
+### 4. Train and evaluate the models (only if you want to retrain)
 
 BigQuery ML boosted trees run on Vertex AI and are billed. An earlier 100-iteration run cost about $31 per model. These use 50 iterations with early stopping. Check your budget first.
 
@@ -122,6 +126,8 @@ bq query --location=$REGION --use_legacy_sql=false < sql/03_ml_test.sql
 Run the queries in `sql/05_evaluate_models.sql` in the BigQuery console to see test metrics.
 
 Split: train 2000-2020, validate 2021-2022, test 2023-2024 (never seen in training).
+
+The function uses the pre-trained models unless you tell it otherwise. After training your own, set `MODEL_SOURCE=bqml` in step 6 (or later with `gcloud run services update wildfire-data-download --region $REGION --update-env-vars MODEL_SOURCE=bqml`).
 
 ### 5. Deploy the API and dashboard
 
@@ -146,11 +152,13 @@ gcloud run services update wildfire-api --region $REGION \
 ### 6. Deploy the daily function
 
 ```bash
+export MODEL_SOURCE=pretrained     # or bqml, if you trained your own models in step 4
+
 gcloud run deploy wildfire-data-download --source ./functions/download \
     --function download_to_gcs --base-image python312 --region $REGION \
     --no-allow-unauthenticated --service-account $SA_EMAIL \
     --memory 2Gi --timeout 3600 \
-    --set-env-vars "PROJECT_ID=$PROJECT_ID,BUCKET_NAME=$BUCKET,API_URL=$API_URL,REFRESH_SECRET=$REFRESH_SECRET"
+    --set-env-vars "PROJECT_ID=$PROJECT_ID,BUCKET_NAME=$BUCKET,API_URL=$API_URL,REFRESH_SECRET=$REFRESH_SECRET,MODEL_SOURCE=$MODEL_SOURCE"
 ```
 
 ### 7. Schedule it
@@ -174,7 +182,7 @@ gcloud scheduler jobs run fire-weather-daily-download --location $REGION
 gcloud run services logs read wildfire-data-download --region $REGION --limit 50
 ```
 
-A healthy run logs: stations skipped or loaded, NFDB skipped or loaded, the FWI day loaded (or skipped), `Predictions complete`, then `Cache refresh triggered: 200`.
+A healthy run logs: stations skipped or loaded, NFDB skipped or loaded, the FWI day loaded (or skipped), `Scoring N stations` (pre-trained models), `Predictions complete`, then `Cache refresh triggered: 200`.
 
 ```bash
 gcloud storage ls -l gs://$BUCKET/cache/                 # predictions_latest.json, a few hundred KB
@@ -196,8 +204,8 @@ The dashboard loads from the cache, so page views cost no BigQuery queries. If t
 | Redeploy API after editing the dashboard | repeat the `gcloud run deploy wildfire-api --source ./api ...` command; env vars are kept |
 | Redeploy the function | repeat the `gcloud run deploy wildfire-data-download ...` command |
 | Change heatmap or overlay look | edit `api/static/wildfire_dashboard.html`, then redeploy the API |
-| Retrain | rerun `sql/04_*.sql`; `predictions.sql` picks up the new models by name |
-| Export trained models into `models/` | `./scripts/export_models.sh`, then commit `models/` |
+| Retrain | rerun `sql/04_*.sql`, then `gcloud run services update wildfire-data-download --region $REGION --update-env-vars MODEL_SOURCE=bqml` |
+| Publish your retrained models in the repo | `./scripts/export_models.sh`, then commit `functions/download/models/` and set `MODEL_SOURCE=pretrained` |
 
 Markers in `gs://$BUCKET/markers/` record what is already loaded. Delete one to force that item to reload.
 
