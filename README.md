@@ -84,16 +84,28 @@ done
 
 Creates the bucket, the `wildfire_raw` dataset and tables, loads stations, the national fire database, 2000-2024 FWI history and the daily files. It is safe to re-run if it stops partway. Expect it to take a while.
 
+**Using the pre-trained models (default)?** You only need the recent weather days, so skip the large history downloads (about 1.4 GB, the slowest part):
+
+```bash
+SKIP_HISTORY=1 ./scripts/full_setup.sh
+```
+
+**Retraining?** Run it without `SKIP_HISTORY` so the 2000-2024 history and fire records are loaded:
+
 ```bash
 ./scripts/full_setup.sh
+```
 
+Then, for either option:
+
+```bash
 gcloud storage buckets add-iam-policy-binding gs://$BUCKET \
     --member="serviceAccount:$SA_EMAIL" --role=roles/storage.objectAdmin
 
 bq mk --location=$REGION wildfire_features
 ```
 
-Check the final output of the script. At the last full build it showed about 2,839 stations, 448,523 fire points and about 12.96 million FWI rows. The agency check must list 12 or 13 agencies for every year from 2000. If it shows only `BC`, the wrong NFDB file was loaded (`NFDB_point_large_fires_txt.zip` is BC only; this repo uses `NFDB_point_txt.zip`).
+Check the final output of the script. After a full build (no `SKIP_HISTORY`) it showed about 2,839 stations, 448,523 fire points and about 12.96 million FWI rows. The agency check must list 12 or 13 agencies for every year from 2000. If it shows only `BC`, the wrong NFDB file was loaded (`NFDB_point_large_fires_txt.zip` is BC only; this repo uses `NFDB_point_txt.zip`).
 
 ### 3. Build the feature table and labels (only if you want to retrain)
 

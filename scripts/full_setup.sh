@@ -6,6 +6,8 @@
 #   3. Tables               7. Daily FWI file catch-up
 #   4. Station metadata     8. Verification
 # Usage:  ./scripts/full_setup.sh
+#         SKIP_HISTORY=1 ./scripts/full_setup.sh   # pre-trained models only: skips steps 5-6
+#                                          # (NFDB fires and the 2000-2024 bulk FWI files, ~1.4 GB)
 # Requires: gcloud + bq authenticated, curl, unzip. Run from Cloud Shell or a machine with them.
 # =============================================================================
 
@@ -21,6 +23,7 @@ STATIONS_YEAR="${STATIONS_YEAR:-$(date +%Y)}"   # file name carries the year: cw
 # The /current/ daily files start 2025-07-09 (the 2020s bulk file ends Jan 2025).
 DAILY_START="${DAILY_START:-20250709}"
 DAILY_END=$(date -d "yesterday" +%Y%m%d)
+SKIP_HISTORY="${SKIP_HISTORY:-0}"
 
 gcloud config set project "$PROJECT_ID" > /dev/null
 
@@ -59,16 +62,16 @@ fi
 echo ""
 echo "Step 3: Creating BigQuery tables..."
 
-bq mk --force \
+bq show "$DATASET.fwi_observations" > /dev/null 2>&1 || bq mk \
     --location=$LOCATION \
     --schema='aes:STRING,wmo:INTEGER,rep_date:TIMESTAMP,temp:FLOAT,td:FLOAT,rh:FLOAT,ws:FLOAT,wg:FLOAT,wdir:FLOAT,pres:FLOAT,vis:FLOAT,precip:FLOAT,rndays:FLOAT,sog:FLOAT,ffmc:FLOAT,dmc:FLOAT,dc:FLOAT,bui:FLOAT,isi:FLOAT,fwi:FLOAT,dsr:FLOAT,opts:STRING,calcstatus:STRING' \
     "$DATASET.fwi_observations"
 
-bq mk --force \
+bq show "$DATASET.stations" > /dev/null 2>&1 || bq mk \
     --location=$LOCATION \
     "$DATASET.stations"
 
-bq mk --force \
+bq show "$DATASET.fire_points" > /dev/null 2>&1 || bq mk \
     --location=$LOCATION \
     "$DATASET.fire_points"
 
@@ -102,6 +105,11 @@ else
     rm -f cwfis_allstn.csv
     echo "Stations loaded"
 fi
+
+if [ "$SKIP_HISTORY" = "1" ]; then
+    echo ""
+    echo "Steps 5-6 skipped (SKIP_HISTORY=1): no NFDB fires or bulk FWI history loaded"
+else
 
 # -- 5. Download and load NFDB fire points (full national dataset) ------------
 # NFDB_point_large_fires_txt.zip is BC only -- use NFDB_point_txt.zip.
@@ -162,6 +170,15 @@ for decade in cwfis_fwi2000s cwfis_fwi2010s cwfis_fwi2020s; do
         -H "Referer: https://cwfis.cfs.nrcan.gc.ca/datamart/download/nfdbpnt" \
         "$CWFIS_BASE/fwi_obs/${decade}.csv"
 
+    size=$(stat -c %s "${decade}.csv" 2>/dev/null || echo 0)
+    if [ "$size" -lt 1000 ]; then
+        echo "WARNING: ${decade}.csv is only $size bytes, so CWFIS is not serving it any more."
+        echo "         Content: $(head -c 200 "${decade}.csv")"
+        echo "         Skipping it (no marker written, so a later run retries it)."
+        rm -f "${decade}.csv"
+        continue
+    fi
+
     gcloud storage cp "${decade}.csv" "gs://$BUCKET/latest/fwi_obs/"
 
     if [ "$first_load" = true ]; then
@@ -183,6 +200,8 @@ for decade in cwfis_fwi2000s cwfis_fwi2010s cwfis_fwi2020s; do
     rm -f "${decade}.csv"
     echo "$decade loaded"
 done
+
+fi
 
 # -- 7. Daily file catch-up ---------------------------------------------------
 echo ""
