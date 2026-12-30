@@ -62,8 +62,8 @@ gcloud config set project $PROJECT_ID
 The SQL files and defaults contain the original project ID and bucket name. If you use different ones, replace them everywhere first:
 
 ```bash
-grep -rl "wildfire-507219" . | xargs sed -i "s/wildfire-507219/$PROJECT_ID/g"
-grep -rl "wildfire-fire-weather-raw" . | xargs sed -i "s/wildfire-fire-weather-raw/$BUCKET/g"
+grep -rl "wildfire-507219" . --exclude-dir=.git | xargs -r sed -i "s/wildfire-507219/$PROJECT_ID/g"
+grep -rl "wildfire-fire-weather-raw" . --exclude-dir=.git | xargs -r sed -i "s/wildfire-fire-weather-raw/$BUCKET/g"
 ```
 
 ### 1. Enable APIs and create the service account
