@@ -320,16 +320,21 @@ function updateCounts() {
   document.getElementById('cnt-verylow').textContent  = counts['VERY LOW'];
 }
 
-function getStations() {
-  return activeFilter ? allStations.filter(s => s.risk_tier === activeFilter) : allStations;
+// One definition of the risk tiers, used by the counts, map dots, rings, popup, list and filter.
+// Tiers are always computed from the probability of the model currently selected.
+function riskTier(prob) {
+  if (prob >= 0.5)  return 'EXTREME';
+  if (prob >= 0.3)  return 'HIGH';
+  if (prob >= 0.15) return 'MODERATE';
+  if (prob >= 0.05) return 'LOW';
+  return 'VERY LOW';
 }
+const getRiskLabel = riskTier;
+function tierColor(prob) { return RISK_COLORS[riskTier(prob)]; }
 
-function probToColor(prob) {
-  if (prob >= 0.5)  return '#e94560';
-  if (prob >= 0.3)  return '#f5a623';
-  if (prob >= 0.15) return '#f9e784';
-  if (prob >= 0.05) return '#4ecdc4';
-  return null; // skip very low
+function getStations() {
+  const f = PROB_FIELD[currentModel];
+  return activeFilter ? allStations.filter(s => riskTier(s[f] || 0) === activeFilter) : allStations;
 }
 
 function renderMap() {
@@ -344,11 +349,7 @@ if (showHeat) {
     stations.forEach(s => {
 	const prob  = s[probField] || 0;
         if (prob < 0.05) return;
-	const color = prob >= 0.5  ? '#ff0000' :
-              prob >= 0.3  ? '#e94560' :
-              prob >= 0.15 ? '#f5a623' :
-              prob >= 0.05 ? '#4ecdc4' :
-                             '#2d6a4f';
+	const color = tierColor(prob);
         // Draw concentric rings from large/faint to small/solid
         const rings = [
             { radius: 180000, opacity: prob * 0.08 },
@@ -379,11 +380,7 @@ if (showHeat) {
   if (showMarkers) {
     stations.forEach(s => {
       const prob  = s[probField] || 0;
-      const color = prob >= 0.5  ? '#ff0000' :
-              prob >= 0.3  ? '#e94560' :
-              prob >= 0.15 ? '#f5a623' :
-              prob >= 0.05 ? '#4ecdc4' :
-                             '#2d6a4f';
+      const color = tierColor(prob);
       const icon  = L.divIcon({
         className: '',
         html: `<div style="
@@ -404,20 +401,9 @@ if (showHeat) {
   }
 }
 
-function getRiskLabel(prob) {
-    if (prob >= 0.5)  return 'EXTREME';
-    if (prob >= 0.3)  return 'HIGH';
-    if (prob >= 0.15) return 'MODERATE';
-    if (prob >= 0.05) return 'LOW';
-    return 'VERY LOW';
-}
-
 function buildPopup(s, probField) {
   const prob      = s[probField] || 0;
-  const tierColor = prob >= 0.5  ? '#ff0000' :
-                    prob >= 0.3  ? '#e94560' :
-                    prob >= 0.15 ? '#f5a623' :
-                    prob >= 0.05 ? '#4ecdc4' : '#2d6a4f';
+  const popupColor = tierColor(prob);
   const tierLabel = getRiskLabel(prob);
 
   return `
@@ -436,7 +422,7 @@ function buildPopup(s, probField) {
         ${probRow('In 7 days', s.prob_fire_7day)}
       </div>
       <div style="margin-top:8px;text-align:center">
-        <span style="background:${tierColor};color:#000;font-size:9px;font-weight:700;
+        <span style="background:${popupColor};color:#000;font-size:9px;font-weight:700;
           padding:2px 8px;border-radius:3px;text-transform:uppercase">${tierLabel}</span>
       </div>
     </div>`;
@@ -457,9 +443,10 @@ function probRow(label, prob) {
 
 function renderStationList() {
   const list = document.getElementById('stationList');
+  const f    = PROB_FIELD[currentModel];
   const top  = [...allStations]
-    .filter(s => s.risk_tier === 'EXTREME' || s.risk_tier === 'HIGH')
-    .sort((a,b) => (b[PROB_FIELD[currentModel]]||0) - (a[PROB_FIELD[currentModel]]||0));
+    .filter(s => { const t = riskTier(s[f] || 0); return t === 'EXTREME' || t === 'HIGH'; })
+    .sort((a,b) => (b[f]||0) - (a[f]||0));
 
   if (!top.length) {
     list.innerHTML = '<div style="font-size:12px;color:var(--muted)">No high or extreme risk stations</div>';
@@ -468,7 +455,7 @@ function renderStationList() {
 
   list.innerHTML = top.map(s => {
     const prob  = s[PROB_FIELD[currentModel]] || 0;
-    const color = RISK_COLORS[s.risk_tier] || '#888';
+    const color = tierColor(prob);
     return `
       <div class="station-item" onclick="flyTo(${s.lat},${s.lon})">
         <div class="station-name">${s.name || '—'}</div>
@@ -483,8 +470,8 @@ function renderStationList() {
 
 function updateStatusBar() {
   document.getElementById('stationCount').textContent  = allStations.length;
-  document.getElementById('extremeCount').textContent  = allStations.filter(x => x.risk_tier==='EXTREME').length;
-  document.getElementById('highCount').textContent     = allStations.filter(x => x.risk_tier==='HIGH').length;
+  document.getElementById('extremeCount').textContent  = allStations.filter(x => riskTier(x[PROB_FIELD[currentModel]] || 0)==='EXTREME').length;
+  document.getElementById('highCount').textContent     = allStations.filter(x => riskTier(x[PROB_FIELD[currentModel]] || 0)==='HIGH').length;
   const avgFwi = allStations.length
     ? (allStations.reduce((a,b) => a+(b.fwi||0), 0) / allStations.length).toFixed(1) : '—';
   document.getElementById('avgFwiStat').textContent = `Avg FWI: ${avgFwi}`;
